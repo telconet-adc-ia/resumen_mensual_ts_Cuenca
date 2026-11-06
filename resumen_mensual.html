@@ -1164,7 +1164,62 @@ function show(id,v){ const e=document.getElementById(id); if(e) e.style.display=
 // ════════════════════════════════
 //  RENDER INS X SOP X CAN
 // ════════════════════════════════
+// ════════════════════════════════
+//  KPIs TOTAL ACTIVOS / SOPORTES VS ACTIVOS (panel INS)
+// ════════════════════════════════
+const _kpiActCache = {};
+const EMP_TAB = { NETLIFE:'nl', ECUANET:'ec', TELCONET:'tn' };
+
+// Lee activos y soportes de una empresa (Google Sheet, con respaldo en SOP_DATA)
+async function getActivosEmpresa(tab, mes){
+  const key = tab+'_'+mes;
+  if (_kpiActCache[key]) return _kpiActCache[key];
+  const st = SOP_DATA[tab]?.[mes] || {};
+  const r = { activos: st.activos ?? null, soportes: st.soportes ?? null, vsActivos: st.vsActivos ?? null };
+  const sh = await fetchSheetKPIs(tab, mes);
+  if (sh && !sh.error) {
+    if (sh.activos   != null) r.activos   = sh.activos;
+    if (sh.soportes  != null) r.soportes  = sh.soportes;
+    if (sh.vsActivos != null) r.vsActivos = sh.vsActivos;
+  }
+  r.activos   = r.activos   != null && r.activos   !== '' ? Number(r.activos)   : null;
+  r.soportes  = r.soportes  != null && r.soportes  !== '' ? Number(r.soportes)  : null;
+  r.vsActivos = r.vsActivos != null && r.vsActivos !== '' ? Number(r.vsActivos) : null;
+  _kpiActCache[key] = r;
+  return r;
+}
+
+async function renderKpisIns(){
+  const mes = mesSel, emp = empSel;
+  set('k1-lbl', emp==='TELCONET' ? 'SERVICIOS ACTIVOS' : 'TOTAL ACTIVOS');
+  set('k1-val', '…'); set('k2-val', '…');
+
+  const empresas = emp==='todas' ? ['NETLIFE','ECUANET','TELCONET'] : [emp];
+  const datos = await Promise.all(empresas.map(e => getActivosEmpresa(EMP_TAB[e], mes)));
+  // Si el usuario cambió de mes/empresa/panel mientras cargaba, no pisar los valores
+  if (mes!==mesSel || emp!==empSel || panelSel!=='ins') return;
+
+  let activos = null, vs = null;
+  if (empresas.length === 1) {
+    const d = datos[0];
+    activos = d.activos;
+    vs = d.vsActivos ? d.vsActivos
+       : (d.activos && d.soportes != null ? d.soportes / d.activos * 100 : null);
+  } else {
+    // Todas: suma de activos y soportes de las empresas con datos
+    const conDatos = datos.filter(d => d.activos);
+    if (conDatos.length) {
+      activos = conDatos.reduce((a,d)=>a+d.activos,0);
+      const sop = conDatos.reduce((a,d)=>a+(d.soportes||0),0);
+      vs = sop / activos * 100;
+    }
+  }
+  set('k1-val', activos ? Number(activos).toLocaleString('es-EC') : '—');
+  set('k2-val', vs!=null && isFinite(vs) ? vs.toFixed(2).replace('.',',')+' %' : '—');
+}
+
 async function renderIns(){
+  renderKpisIns();
   // Fetch from sheet, fallback to static data
   if (!_insCache[mesSel]) {
     const sheetData = await fetchIns(mesSel);
@@ -1805,8 +1860,8 @@ function switchPanel(panel){
 
   // Show/hide subrow extras
   show('empresa-pill', panel==='ins');
-  show('kpi1-box',  ['nl','ec','tn'].includes(panel));
-  show('kpi2-box',  ['nl','ec','tn'].includes(panel));
+  show('kpi1-box',  ['ins','nl','ec','tn'].includes(panel));
+  show('kpi2-box',  ['ins','nl','ec','tn'].includes(panel));
 
 
   setTimeout(()=>{
@@ -1828,6 +1883,7 @@ function cambiarMes(v){
   Object.keys(_retCache).forEach(k => delete _retCache[k]);
   Object.keys(_ttgCache).forEach(k => delete _ttgCache[k]);
   Object.keys(_insCache).forEach(k => delete _insCache[k]);
+  Object.keys(_kpiActCache).forEach(k => delete _kpiActCache[k]);
   set('mes-lbl', MESES_L[mesSel] || ('mes ' + mesSel));
   switchPanel(panelSel);
 }
